@@ -174,6 +174,8 @@ nav.solid{background:rgba(20,17,15,.94);backdrop-filter:blur(8px);box-shadow:0 1
 .cnote{font-size:12px;color:var(--mute);letter-spacing:.06em}
 .cfail{border:1px solid var(--gold);background:#fbf8f1;padding:18px 20px;font-size:14px;line-height:1.9}
 .cfail[hidden]{display:none}
+.csend:disabled{opacity:.6;cursor:wait}
+.ctrap{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
 .cfail a{color:var(--shu);overflow-wrap:anywhere}
 .ccopy{display:block;margin-top:12px;min-height:46px;font-family:var(--mincho);font-weight:700;font-size:14px;letter-spacing:.12em;color:var(--sumi);background:none;border:1px solid var(--sumi);padding:10px 22px;cursor:pointer}
 
@@ -381,7 +383,7 @@ footer{background:var(--sumi);color:rgba(243,237,225,.7);padding:80px 0 40px}
       <p class="contact-lead rv">各店舗や鮮魚卸、お取引に関するご相談は、こちらからお気軽にお寄せください。内容を確かめて、担当より返信いたします。</p>
     </div>
     <form class="cform rv" id="cform">
-      <label>お名前・会社名<input name="name" required placeholder="例）大洗 太郎 ／ 株式会社〇〇"></label>
+      <label>お名前・会社名<input name="name" required maxlength="100" placeholder="例）大洗 太郎 ／ 株式会社〇〇"></label>
       <label>メールアドレス<input name="mail" type="email" required placeholder="例）example@company.jp"></label>
       <label>ご用件<select name="type" required>
         <option value="">お選びください</option>
@@ -391,9 +393,11 @@ footer{background:var(--sumi);color:rgba(243,237,225,.7);padding:80px 0 40px}
         <option>採用について</option>
         <option>その他</option>
       </select></label>
-      <label>内容<textarea name="body" required placeholder="ご質問・ご相談の内容をお書きください"></textarea></label>
+      <label>内容<textarea name="body" required maxlength="5000" placeholder="ご質問・ご相談の内容をお書きください"></textarea></label>
       <button class="csend" type="submit">送信する</button>
-      <p class="cnote">「送信する」を押すと、入力した内容が入った状態でメールの画面が開きます。そのまま送ってください。</p>
+      <p class="cnote">「送信する」を押すと、このページから直接届きます。</p>
+      <div class="ctrap" aria-hidden="true"><input name="trap_field" tabindex="-1" autocomplete="off"></div>
+      <div class="cfail" id="cok" role="status" tabindex="-1" hidden>お問い合わせを受け付けました。ありがとうございます。<br>内容を確かめて、担当より返信いたします。</div>
       <div class="cfail" id="cfail" role="status" hidden>
         <p id="cfailMsg"></p>
         <button class="ccopy" id="ccopy" type="button">入力した内容をコピーする</button>
@@ -425,17 +429,35 @@ document.querySelectorAll('.years').forEach(e => e.textContent = kan(years));
 document.querySelectorAll('.years-n').forEach(e => e.textContent = years);
 
 // お問い合わせ：入力内容でメールの画面を開く
-document.getElementById('cform').addEventListener('submit', e => {
+const CONTACT_URL = 'https://script.google.com/macros/s/AKfycbzIS2krDsYXJ8stZAYbYyQR6mPDMJYkdl3LTAGPK2kRIjO8tCGXvGJrLz46WU_yZI28/exec'; // お問い合わせの受け取り先（Google Apps Script）
+const formOpenedAt = Date.now();
+let sendId = '', sentKey = '';
+document.getElementById('cform').addEventListener('submit', async e => {
   e.preventDefault();
-  const f = e.target;
+  const f = e.target, btn = f.querySelector('.csend');
+  if (btn.disabled) return;
+  const ok = document.getElementById('cok'), fail = document.getElementById('cfail');
   const subject = `【One Table Design】${f.type.value}`;
   const body = `お名前・会社名：${f.name.value}\nメールアドレス：${f.mail.value}\nご用件：${f.type.value}\n\n${f.body.value}`;
-  location.href = `mailto:epw.ds0626@gmail.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-  // メールのアプリがない端末では何も起きないので、別の送り方を必ず出しておく（開けたかどうかはページから分からない）
   mailText = `件名：${subject}\n\n${body}`;
-  document.getElementById('cfailMsg').innerHTML = 'まだ送信は終わっていません。開いたメールの画面から送ってください。<br>メールの画面が開かない時は、下のボタンで内容をコピーして、<a href="mailto:epw.ds0626@gmail.com">epw.ds0626@gmail.com</a> へお送りください。';
+  // 同じ内容の送り直しは同じ番号にして、メールが2通届かないようにする
+  if (sentKey !== mailText) { sentKey = mailText; sendId = Date.now().toString(36) + Math.random().toString(36).slice(2, 12); }
+  ok.hidden = fail.hidden = true;
+  btn.disabled = true; btn.textContent = '送信中です';
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 30000);
+  let done = false;
+  try {
+    const res = await fetch(CONTACT_URL, { method: 'POST', signal: stop.signal, body: JSON.stringify({
+      id: sendId, name: f.name.value, mail: f.mail.value, type: f.type.value, body: f.body.value,
+      trap: f.trap_field.value, elapsed: Date.now() - formOpenedAt }) });
+    done = (await res.json()).ok === true;
+  } catch (err) { /* 下の案内を出す */ }
+  clearTimeout(timer);
+  btn.disabled = false; btn.textContent = '送信する';
+  if (done) { f.reset(); sentKey = ''; ok.hidden = false; ok.focus({ preventScroll: true }); return; }
+  document.getElementById('cfailMsg').innerHTML = '送信を確認できませんでした。お手数ですが、もう一度「送信する」を押してください。<br>それでも送れない時は、下のボタンで内容をコピーして、<a href="mailto:epw.ds0626@gmail.com">epw.ds0626@gmail.com</a> へお送りください。';
   document.getElementById('ccopy').textContent = '入力した内容をコピーする';
-  document.getElementById('cfail').hidden = false;
+  fail.hidden = false;
 });
 let mailText = '';
 document.getElementById('ccopy').addEventListener('click', async e => {
